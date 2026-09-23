@@ -886,7 +886,13 @@ class MeshCLI:
                     return f"Error: must be 0-{AGC_RESET_INTERVAL_MAX_SEC}"
                 radio = self._kiss_radio("supports_agc_reset_control")
                 if radio is None:
-                    return "Error: unsupported"
+                    # No modem handles it: an SPI SX1262 is reset by the dispatcher
+                    # (PR #489). Clamp to 0-1020 s and round down to x4, as firmware does.
+                    rounded = min(interval, 1020) // 4 * 4
+                    self.repeater_config["agc_reset_interval"] = rounded
+                    if not self._save_config_and_apply(["repeater"]):
+                        return "Error: Failed to save config"
+                    return f"OK - interval rounded to {rounded}"
                 error = agc_reset_interval_error(radio, interval)
                 if error:
                     return f"Error: {error}"
