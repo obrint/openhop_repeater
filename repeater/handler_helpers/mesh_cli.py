@@ -89,6 +89,18 @@ class MeshCLI:
             logger.warning(f"Radio capability check {capability} failed: {e}")
             return None
 
+    def _dispatcher_resets_agc(self) -> bool:
+        """Whether ``repeater.agc_reset_interval`` (the dispatcher's periodic
+        ``reset_agc()``, for an SPI SX1262) is how this node resets its AGC.
+
+        True when the default radio can be reset that way, or when no radio is
+        known yet. A modem without AGC control has no ``reset_agc`` and stays
+        "unsupported".
+        """
+        getter = getattr(self.config_manager, "default_physical_radio", None)
+        radio = getter() if callable(getter) else None
+        return radio is None or callable(getattr(radio, "reset_agc", None))
+
     def _get_security_config(self) -> Dict[str, Any]:
         """Return the repeater login security section (the one LoginHelper reads)."""
         security = self.repeater_config.get("security")
@@ -661,6 +673,10 @@ class MeshCLI:
         elif param == "agc.reset.interval":
             radio = self._kiss_radio("supports_agc_reset_control")
             if radio is None:
+                getter = getattr(self.config_manager, "default_physical_radio", None)
+                spi = getter() if callable(getter) else None
+                if callable(getattr(spi, "reset_agc", None)):
+                    return f"> {int(self.repeater_config.get('agc_reset_interval', 0))}"
                 return "Error: unsupported"
             interval = radio.get_agc_reset_interval()
             if interval is None:
@@ -882,17 +898,19 @@ class MeshCLI:
 
             elif key == "agc.reset.interval":
                 interval = int(value)
-                if interval < 0 or interval > AGC_RESET_INTERVAL_MAX_SEC:
-                    return f"Error: must be 0-{AGC_RESET_INTERVAL_MAX_SEC}"
                 radio = self._kiss_radio("supports_agc_reset_control")
-                if radio is None:
+                if radio is None and self._dispatcher_resets_agc():
                     # No modem handles it: an SPI SX1262 is reset by the dispatcher
                     # (PR #489). Clamp to 0-1020 s and round down to x4, as firmware does.
-                    rounded = min(interval, 1020) // 4 * 4
+                    rounded = min(max(interval, 0), 1020) // 4 * 4
                     self.repeater_config["agc_reset_interval"] = rounded
                     if not self._save_config_and_apply(["repeater"]):
                         return "Error: Failed to save config"
                     return f"OK - interval rounded to {rounded}"
+                if interval < 0 or interval > AGC_RESET_INTERVAL_MAX_SEC:
+                    return f"Error: must be 0-{AGC_RESET_INTERVAL_MAX_SEC}"
+                if radio is None:
+                    return "Error: unsupported"
                 error = agc_reset_interval_error(radio, interval)
                 if error:
                     return f"Error: {error}"

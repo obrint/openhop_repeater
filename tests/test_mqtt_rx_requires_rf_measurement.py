@@ -26,6 +26,7 @@ def _collector() -> tuple:
     collector.config = {"repeater": {"node_name": "test-node"}}
     collector.mqtt_handler = MagicMock()
     collector.mqtt_handler.public_key = "AB" * 32
+    collector._multi_radio = False
     return collector, collector.mqtt_handler
 
 
